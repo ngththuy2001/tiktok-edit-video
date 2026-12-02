@@ -16,6 +16,7 @@ Standard workflow for cutting, assembling, and rendering vertical (`1080×1920`,
 - **FFmpeg / FFprobe**: Check `ffmpeg` in `PATH` first; on this machine it is installed via WinGet at:
   - `C:\Users\MienTrungComputer\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffmpeg.exe`
   - `C:\Users\MienTrungComputer\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin\ffprobe.exe`
+- **Helper Script**: [build_tiktok.ps1](./scripts/build_tiktok.ps1) automates all `xfade` offset math, `1080×1920` scaling, lip-sync alignment, and BGM ducking/muting using `-Preset superfast` so standard renders finish synchronously in ~6–9 seconds.
 - **Final Output Directory**: Always save completed videos to `D:\Video Final\<Product_Name>_TikTok_Edit.mp4` (create `D:\Video Final` if it does not exist).
 
 ## Workflow
@@ -27,36 +28,29 @@ Standard workflow for cutting, assembling, and rendering vertical (`1080×1920`,
    - **Clip B (Price Announcement / Phân cảnh báo giá)**: MC anchors the price (*"Không phải Xk đâu..."*).
    - **Clip C (Product Details)**: MC describes features, materials, and accessories.
    - **Clip D (B-roll Showcase)**: Product close-ups, usage shots, text banners, and background music.
-3. **Trim mistakes and dead air**: Identify and cut out any stumbles (*nói vấp*), repeated/failed takes, or awkward pauses/dead air before assembling.
+3. **Check B-roll audio**: If Clip D has a voiceover (English or cutoff Vietnamese speech) instead of pure instrumental music, pass `-UseBgm $false` so it does not overlap the MC's voice.
+4. **Trim mistakes and dead air**: Identify any stumbles (*nói vấp*), repeated/failed takes, or awkward pauses/dead air. If any clip needs internal trimming, build a custom `ffmpeg` filtergraph (or trim the clip first before calling `build_tiktok.ps1`).
 
-### 2. Timeline Structure & Transitions
-Assemble in this order (`1080×1920`, `24 fps`, `libx264 -preset medium -crf 18`, `aac 192k`, `-movflags +faststart`):
+### 2. Fast Render (`build_tiktok.ps1`)
+For clean source clips, invoke [build_tiktok.ps1](./scripts/build_tiktok.ps1) directly via `-ExecutionPolicy Bypass`:
 
-1. **Section 1 — Hook + Intro B-roll**:
-   - Start with MC Hook (`~2.0–3.0s`).
-   - `xfade` (`fade`, `0.25s`) into **~3.5–3.75s of Intro B-roll** (e.g., wide product banner shot + 1 macro/detail shot from Clip D, connected with `smoothleft` `0.25s`).
-   - `xfade` (`fade`, `0.25s`) back to MC closing the hook, keeping exact lip-sync.
-2. **Section 2 — Price Announcement**:
-   - `xfade` (`smoothleft`, `0.15s`) + audio `acrossfade=d=0.15:c1=tri:c2=tri` into Clip B.
-   - Keep MC on-screen for the price-anchor delivery (do not cover with B-roll unless requested).
-3. **Section 3 — Product Details + B-roll Showcase + Closing**:
-   - `xfade` (`smoothleft`, `0.15s`) + audio `acrossfade=d=0.15:c1=tri:c2=tri` into Clip C (`~1.5–1.75s` of MC).
-   - `xfade` (`fade`, `0.25s`) into remaining B-roll shots from Clip D (`~6.0s`, including usage/close-up shots and the final product banner).
-   - `xfade` (`fade`, `0.25s`) back to MC for the final `~2.0–2.5s` closing smile.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\MienTrungComputer\.gemini\config\skills\tiktok-video-editor\scripts\build_tiktok.ps1" `
+  -ClipA "<path>" -ClipB "<path>" -ClipC "<path>" -ClipD1 "<path>" `
+  -OutputPath "D:\Video Final\<Product_Name>_TikTok_Edit.mp4"
+```
 
-> **Lip-sync rule for `xfade`**: Normalize every video segment with `fps=24,settb=AVTB` before `xfade`. Calculate `offset` values so the total video duration matches the `acrossfade`-joined MC voiceover duration to the millisecond, and resume MC segments at the exact timestamp matching the audio track.
+Default timeline built by `build_tiktok.ps1`:
+- **Section 1 (Hook + ~3.5s Intro B-roll)**: MC Hook (`0–2.25s`) → `fade` → Intro B-roll 1 (`0–2.0s`) → `smoothleft` → Intro B-roll 2 (`2.0–3.75s`) → `fade` → MC resumes lip-synced through end of Clip A. Soft BGM (`volume=0.07`) fades out before Section 2.
+- **Section 2 (Price Announcement)**: `smoothleft` (`0.15s`) + `acrossfade` (`0.15s`) into Clip B. **BGM completely muted** — pure MC voice only.
+- **Section 3 (Product Details + B-roll + Closing)**: `smoothleft` (`0.15s`) + `acrossfade` (`0.15s`) into Clip C (`0–1.75s`) → `fade` → Detail B-roll (`3.75–10.0s`, plus optional `-OverlayPng`) → `fade` → MC closing (`7.50s–end`). Soft BGM fades in (`0.4s`) and fades out (`1.5s`) at the end.
 
-### 3. Audio Mixing Rules
-- **Voice clarity**: Use `amix=inputs=3:duration=first:normalize=0` so MC voice stays at 100% without attenuation. Do **not** apply `dynaudnorm` after `amix` (it pumps up background music during speech pauses).
-- **B-roll music volume**: Set B-roll BGM very low (`volume=0.07`).
-- **No music in Price Announcement**:
-  - `[bgm1]`: Plays during Section 1 and fades out (`afade=t=out`, `~0.55s`) right before Section 2 begins.
-  - **Section 2 (Price Announcement)**: **Mute B-roll music completely** — MC voice only.
-  - `[bgm2]`: Delayed (`adelay`) to the exact start of Section 3, fades in (`~0.40s`), and fades out (`~1.50s`) at the end of the video.
+### 3. Video & Audio Encoding Rules
+- **TikTok Compatibility (MANDATORY)**: Every `ffmpeg` render (including custom filtergraphs, PNG overlays, or pre-trimmed clips) **must** explicitly set `-c:v libx264 -profile:v high -pix_fmt yuv420p -movflags +faststart` (and end custom video filtergraphs with `format=yuv420p`). Never allow `libx264` to auto-negotiate `yuv444p` / `High 4:4:4 Predictive`, which TikTok rejects as unsupported.
+- **Voice clarity**: Always use `amix=inputs=3:duration=first:normalize=0` and **never** apply `dynaudnorm` after `amix` (it pumps up background music during speech pauses).
+- **B-roll music volume**: `volume=0.07`.
+- **No music in Price Announcement**: Mute B-roll music completely during Section 2.
 
-### 4. Verify Before Delivering
-- Read the rendered `.mp4` in `D:\Video Final\` with `read_file` to verify:
-  - Lip-sync is tight across all MC segments.
-  - Transitions (`fade` / `smoothleft`) are smooth with no frozen frames.
-  - B-roll music is subtle (`volume=0.07`) in Sections 1 & 3 and completely silent in Section 2.
-  - No stumbles or dead air remain.
+### 4. Verification
+- For clean standard runs using `build_tiktok.ps1`, verify the `DONE: ... (duration: ...s)` output matches `durA + durB + durC - 0.30s`.
+- Whenever custom trims (cutting stumbles/repeats), custom overlays (`-OverlayPng`), or non-standard edits were applied, read the final `.mp4` with `read_file` to visually and audibly verify lip-sync and cuts before delivering.
